@@ -18,7 +18,7 @@ import { SOURCES } from './config.js';
 import { allDocs, verifyGhidraExports } from './sources.js';
 import { sha256, extractAddrs } from './chunk.js';
 import { embedPassages } from './embed.js';
-import { openTable, createTable, migrateColumns, ROW_COLUMNS, esc, lancedb } from './db.js';
+import { openTable, createTable, migrateColumns, ROW_COLUMNS, esc, buildFtsIndex } from './db.js';
 
 const argv = process.argv.slice(2);
 function argVal(name) {
@@ -152,12 +152,16 @@ export async function ingest({ sources, full = false, log = (m) => console.error
   // (Re)build the BM25 full-text index so exact tokens (FUN_..., hashes) hit.
   if (table && (stats.docs || stats.deleted)) {
     try {
-      await table.createIndex('text', { config: lancedb.Index.fts(), replace: true });
+      await buildFtsIndex(table, 'text');
       log('[ingest] FTS index rebuilt');
     } catch (e) {
       log(`[ingest] FTS index failed (vector-only search still works): ${e.message}`);
     }
-    try { await table.optimize(); } catch { /* older SDKs */ }
+    // Compact, and drop every version older than now: search.js opens the latest version on each
+    // call, so older versions are only storage. LanceDB prunes before it optimizes indices, so the
+    // pruned-to version and the one its index step writes remain (the next optimize drops the first).
+    const opt = await table.optimize({ cleanupOlderThan: new Date() });
+    log(`[ingest] optimized: ${JSON.stringify(opt)}`);
   }
   return stats;
 }

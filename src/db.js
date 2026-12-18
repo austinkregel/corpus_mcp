@@ -79,6 +79,11 @@ export async function migrateColumns(table) {
   return { added: missing, dropped: extra };
 }
 
+/** (Re)build the BM25 full-text index on `column` — the index `search` runs exact tokens against. */
+export async function buildFtsIndex(table, column) {
+  await table.createIndex(column, { config: lancedb.Index.fts(), replace: true });
+}
+
 export function esc(s) {
   return s.replace(/'/g, "''");
 }

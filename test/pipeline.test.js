@@ -224,6 +224,16 @@ test('search honours the sources and path_prefix filters', T, async (t) => {
   assert.ok(prefixed.every((r) => r.path.startsWith('docs/')), 'path_prefix filter applied');
 });
 
+test('an ingest that changes the table keeps no versions from before its optimize', T, async (t) => {
+  if (skip) return t.skip('CORPUS_SKIP_INTEGRATION=1');
+  // The before() ingest wrote several versions (create, adds, FTS). Its optimize prunes to the
+  // compacted version; LanceDB's index step after the prune writes the current one.
+  const table = await (await connect()).openTable('corpus');
+  const versions = (await table.listVersions()).map((v) => v.version);
+  const current = await table.version();
+  assert.deepEqual(versions, [current - 1, current], `versions kept: ${versions.join(', ')}`);
+});
+
 test('xref rejects an unparseable reference', T, async (t) => {
   if (skip) return t.skip('CORPUS_SKIP_INTEGRATION=1');
   await assert.rejects(() => xref({ ref: 'not-an-address' }), /could not parse an address/);

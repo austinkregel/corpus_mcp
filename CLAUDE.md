@@ -21,6 +21,8 @@ node src/query.js coverage --image pc-v11 --top 40 --sort callers
 node src/query.js translate pc-v11 0x478120 [--to x360-retail]
 node src/query.js ghidra pc-v10 decompile 0x478120   # live Ghidra (starts a bridge, stops it on exit)
 node src/query.js stats
+node src/query.js pack out.zip --sources doc,mod,tool,project,ghidra --ghidra-projects  # deterministic pack
+node src/query.js unpack out.zip              # rebuild the table at CORPUS_DB (must not exist) + files
 
 node src/server.js                            # the MCP server (stdio); normally launched via .mcp.json
 
@@ -53,6 +55,7 @@ config.js SOURCES  →  sources.js allDocs()  →  ingest.js  →  db.js (LanceD
 - **`lsp_server.js`** — an LSP endpoint (stdio) over the same index. Pure handlers (`symbolAt`, `hoverFor`, `definitionFor`, `referencesFor`, `workspaceSymbol`, `diagnoseBuffer`) are exported so tests drive them without the transport. The server is entered only when run as the entrypoint — importing the file from a test does not start a listener.
 - **`chunk.js`** — chunking + address handling, shared by ingest and search. Three chunkers picked by extension: `chunkMarkdown` (prefixes each chunk with its nearest heading), `chunkCode` (line-window with overlap), `chunkText` (paragraph-boundary). `normAddr`/`extractAddrs` power cross-referencing (see below).
 - **`ingest.js`** — the incremental engine. `search.js` — all query logic. `server.js` — thin MCP wrapper (each tool = try/catch → `search.js` fn → JSON). `query.js` — the same functions behind a CLI. `db.js` — LanceDB connection, `ROW_COLUMNS` + `checkColumns` + `migrateColumns`, and the `esc()` SQL-quote helper.
+- **`pack.js`** + **`zip.js`** — corpus packs (README "Packs"). `dumpTable` is the canonical row dump (sorted by `id`, scalar columns as JSON in `ROW_COLUMNS` order, vectors as raw float32) that `pack` archives and `unpack` re-dumps to check the rebuilt table; `zip.js` is the deterministic ZIP/ZIP64 writer and the reader for it. Its tests (`test/pack.test.js`) drive the CLI in child processes, one `CORPUS_*` environment each, against a table written without the embedding model.
 - **`ghidra_bridge.js`** — the `ghidra_*` tools, outside the index: one detached headless Ghidra per code image (`scripts/ghidra_scripts/GhidraBridge.java` as the postScript on the project named in `scripts/ghidra_projects.tsv`), NDJSON over a Unix socket, started on first request, killed as a process group. `server.js` stops every bridge on SIGINT/SIGTERM/stdin end and kills them on `exit`; `query.js ghidra` stops them in `finally`. Its tests (`test/ghidra_bridge.test.js`) run against `test/fixtures/fake_headless`, which speaks the same protocol — keep the two in step when an op or a reply field changes.
 
 ### Row schema (`ROW_COLUMNS` in `db.js`; the README has the per-column table)
