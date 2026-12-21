@@ -124,9 +124,9 @@ test('system: the closure through calls, a vtable slot and a slot body, joined a
     disasm: (dump, addr) => { disasmed.push([dump, addr]); return listing; },
   });
   const by = new Map(p.items.map((i) => [i.va, i]));
-  // The VM dispatcher (a SecuROM-section function) is a leaf: 0x600000 is reached through the body, not through it.
+  // 0x600000 is first reached through the slot body (distance 3, as through the function in .securom).
   assert.deepEqual([...by.keys()], ['0x0054aeb0', '0x00538c00', '0x0055bfd0', '0x00700000', '0x0248f8a0', '0x02a30000', '0x00600000']);
-  assert.equal(by.get('0x02a30000').kind, 'SecuROM (.securom), not walked');
+  assert.equal(by.get('0x02a30000').kind, 'function (.securom)');
   assert.equal(by.get('0x00700000').unresolved, 2);
   assert.equal(by.get('0x0054aeb0').unresolved, 0);
   assert.equal(by.get('0x00700000').via, 'vtable X slot 0x00bb0010');
@@ -150,6 +150,24 @@ test('system: the closure through calls, a vtable slot and a slot body, joined a
   const md = fs.readFileSync(path.join(root, p.written), 'utf8');
   assert.match(md, /Native body from dump chris-jacobs-flying-winch/);
   assert.match(md, /\| 0x0055bfd0 \| 1 \| slot thunk: native 0x0248F8A0/);
+});
+
+test('system: code outside .text is walked like any other (a function SecuROM moved calls on into the game)', async () => {
+  const { system, walk, parseExport } = await import('../src/system.js');
+  // 0x700000 (.text) calls 0x2A30000 (.securom), whose only callee is 0x600000 (.text): no other path reaches it.
+  const p = await system({ image: 'pc-v10', roots: ['0x00700000'], write: false, mentions: async () => new Map(), disasm: () => '' });
+  assert.deepEqual(p.items.map((i) => [i.va, i.dist, i.via, i.kind]), [
+    ['0x00700000', 0, 'root', 'function'],
+    ['0x02a30000', 1, 'call', 'function (.securom)'],
+    ['0x00600000', 2, 'call', 'function'],
+  ]);
+  // The function outside .text is port work like the rest: it is its caller's open callee, and comes before it.
+  assert.deepEqual(p.order.map((r) => [r.va, r.openCallees]), [['0x00600000', []], ['0x02a30000', ['0x00600000']], ['0x00700000', ['0x02a30000']]]);
+  // No block ends the walk: Stext, Sdata, Sitext and .data functions pass their callees on too.
+  for (const block of ['Stext', 'Sdata', 'Sitext', '.data', '.securom']) {
+    const fns = parseExport([fn('0x00400000', 'a', ['0x02000000']), fn('0x02000000', 'b', ['0x00400010'], { block }), fn('0x00400010', 'c', []), JSON.stringify({ kind: 'end' })].join('\n') + '\n', block);
+    assert.deepEqual(walk({ fns, roots: [0x400000] }).nodes.map((n) => n.va), [0x400000, 0x2000000, 0x400010], block);
+  }
 });
 
 test('system: a missing input names the command that makes it', async () => {
@@ -183,8 +201,8 @@ test('work order: callees first, each with its open callees, its tests and its r
   assert.deepEqual(p.order.map((r) => r.order), [1, 2, 3, 4, 5, 6, 7]);
   // The root's open callees: the partial ring push, the slot thunk and the vtable target (none in the port).
   assert.deepEqual(at.get('0x0054aeb0').openCallees, ['0x00538c00', '0x0055bfd0', '0x00700000']);
-  // SecuROM's own code is not port work: 0x700000 calls only the dispatcher.
-  assert.deepEqual(at.get('0x00700000').openCallees, []);
+  // A function outside .text is port work like any other: 0x700000's callee in .securom is open.
+  assert.deepEqual(at.get('0x00700000').openCallees, ['0x02a30000']);
   assert.equal(at.get('0x0054aeb0').port, 'named-in-code');
   assert.equal(at.get('0x00538c00').runs, '120');
   assert.equal(at.get('0x00700000').runs, null);
