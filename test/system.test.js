@@ -265,6 +265,21 @@ test('system: a root lists its callers, the decomp to the depth, and the data co
   assert.match(md, /callers \(3\)/);
   assert.match(md, /0x00b92874 \.rdata: u32 0x40000000, f32 2\.0/);
   assert.match(md, /from 0x00578870 FUN_00578870, call site 0x00578888/);
+  assert.equal(r.callersTotal, 3);
+  assert.doesNotMatch(md, /more callers are not listed/);
+});
+
+test('system: a root with more callers than the limit lists the first ones and counts the rest', async () => {
+  const { system, renderMarkdown } = await import('../src/system.js');
+  const p = await system({ image: 'pc-v10', roots: ['0x00587240'], depth: 1, maxCallers: 2, write: false, mentions: async () => new Map(), disasm: () => '' });
+  const r = p.items[0];
+  assert.deepEqual(r.callers.map((c) => c.site), ['0x00578888', '0x00579000']);
+  assert.equal(r.callersTotal, 3);
+  const md = renderMarkdown(p);
+  assert.match(md, /callers \(3\), with the decomp lines that call this function in each; the first 2 are listed:/);
+  assert.match(md, /1 more callers are not listed here/);
+  assert.doesNotMatch(md, /call site 0x00579100/);
+  await assert.rejects(system({ image: 'pc-v10', roots: ['0x00587240'], maxCallers: -1, write: false }), /maxCallers is -1/);
 });
 
 test('system: a function behind a prologue is a slot row with its prologue length, and its body is read', async () => {
