@@ -168,7 +168,44 @@ test('system: a root Ghidra made no function for is read from a dump', async () 
   assert.deepEqual(read, [['dumps/fw.dmp', 0x548f70]]);
   assert.deepEqual(p.items.map((i) => [i.va, i.kind]), [['0x00548f70', 'not in the export'], ['0x00538c00', 'function']]);
   // Its port-index row is a `data` row (no function holds it), keyed by its own address.
-  assert.deepEqual(p.items[0].port, { status: 'named-in-code', sites: ['code mercs2_ai/src/actions.rs:101'] });
+  assert.deepEqual(p.items[0].port, { status: 'named-in-code', tested: false, sites: ['code mercs2_ai/src/actions.rs:101'] });
+});
+
+test('work order: callees first, each with its open callees, its tests and its runs', async () => {
+  const { system, workOrder, portTested, renderOrder } = await import('../src/system.js');
+  const p = await system({
+    image: 'pc-v10', roots: ['FUN_0054aeb0'], name: 'heli_order', scene: 'vehicles/heli_settle_probe',
+    mentions: async () => new Map(), disasm: () => listing,
+  });
+  const at = new Map(p.order.map((r) => [r.va, r]));
+  // Every function comes after the callees it has in the closure.
+  assert.deepEqual(p.order.map((r) => r.va), ['0x00538c00', '0x00600000', '0x0248f8a0', '0x0055bfd0', '0x02a30000', '0x00700000', '0x0054aeb0']);
+  assert.deepEqual(p.order.map((r) => r.order), [1, 2, 3, 4, 5, 6, 7]);
+  // The root's open callees: the partial ring push, the slot thunk and the vtable target (none in the port).
+  assert.deepEqual(at.get('0x0054aeb0').openCallees, ['0x00538c00', '0x0055bfd0', '0x00700000']);
+  // SecuROM's own code is not port work: 0x700000 calls only the dispatcher.
+  assert.deepEqual(at.get('0x00700000').openCallees, []);
+  assert.equal(at.get('0x0054aeb0').port, 'named-in-code');
+  assert.equal(at.get('0x00538c00').runs, '120');
+  assert.equal(at.get('0x00700000').runs, null);
+  const tsv = fs.readFileSync(path.join(root, p.orderWritten), 'utf8').split('\n');
+  assert.match(tsv[0], /^# work-order name=heli_order image=pc-v10 roots=0x0054aeb0 depth=full functions=7$/);
+  assert.equal(tsv[2], 'order\tva\tnames\tkind\tsize\tport\ttested\topen_callees\tcycle\truns');
+  assert.equal(tsv[3], '1\t0x00538c00\tFUN_00538c00\tfunction\t16\tpartial\tno\t-\t-\t120');
+  assert.equal(tsv.at(-2), '7\t0x0054aeb0\tFUN_0054aeb0 / HeliAttack::act\tfunction\t16\tnamed-in-code\tno\t0x00538c00 0x0055bfd0 0x00700000\t-\t0');
+  assert.match(fs.readFileSync(path.join(root, p.written), 'utf8'), /handoff\/parity\/packets\/heli_order\.order\.tsv/);
+
+  // A cycle: the call back into a function still open is named on the caller, and both are listed once.
+  const item = (va) => ({ va, names: [va], kind: 'function', size: 1, port: { status: 'none', tested: false }, hits: undefined });
+  const cyc = workOrder([item('0x00000001'), item('0x00000002'), item('0x00000003')], [[1, 2, 'call'], [2, 3, 'call'], [3, 1, 'call'], [1, 1, 'call']]);
+  assert.deepEqual(cyc.map((r) => [r.va, r.cycle]), [['0x00000003', ['0x00000001']], ['0x00000002', []], ['0x00000001', []]]);
+  assert.equal(renderOrder({ name: 'c', image: 'i', roots: ['0x00000001'], depth: 'full', totals: {}, sources: { portIndex: 'x' }, order: cyc }).split('\n')[3], '1\t0x00000003\t0x00000003\tfunction\t1\tnone\tno\t0x00000001\t0x00000001\t-');
+
+  // A test names a function through a `tests` module or a file under `tests/`.
+  assert.equal(portTested([{ site: 'mercs2_ai/src/actions.rs:9', item: 'act' }]), false);
+  assert.equal(portTested([{ site: 'mercs2_ai/src/actions.rs:900', item: 'tests::the_act_matches' }]), true);
+  assert.equal(portTested([{ site: 'mercs2_ai/tests/act_retail.rs:12', item: '' }]), true);
+  assert.equal(portTested(undefined), false);
 });
 
 test('census: the prologue column is the frame setup before the jump; a header without it is refused', async () => {
