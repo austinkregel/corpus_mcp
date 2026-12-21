@@ -147,8 +147,7 @@ const OPEN = new Set(['none', 'unported', 'stand-in', 'partial']);
 /** The closure in the order to port it: every function after the callees it has in the closure. A
  *  depth-first walk over the walk's edges from the items in their order, a function listed when its
  *  callees are; a call back into a function not yet listed is a cycle, named on the caller (`cycle`).
- *  `openCallees` are the callees whose port state is none, unported, stand-in or partial (SecuROM's own
- *  code, which the walk does not enter, is left out). */
+ *  `openCallees` are the callees whose port state is none, unported, stand-in or partial. */
 export function workOrder(items, edges) {
   const by = new Map(items.map((i) => [i.va, i]));
   const out = new Map();
@@ -175,7 +174,7 @@ export function workOrder(items, edges) {
   }
   return listed.map((va, n) => {
     const i = by.get(va);
-    const open = [...(out.get(va) ?? [])].filter((c) => OPEN.has(by.get(c).port.status) && !by.get(c).kind.startsWith('SecuROM'));
+    const open = [...(out.get(va) ?? [])].filter((c) => OPEN.has(by.get(c).port.status));
     return {
       order: n + 1, va, names: i.names, kind: i.kind, size: i.size, port: i.port.status, tested: i.port.tested,
       openCallees: open, cycle: cycles.get(va) ?? [],
@@ -354,8 +353,6 @@ export function walk({ fns, roots, depth = Infinity, maxNodes = 400, rtti = new 
     const n = nodes.get(va);
     if (n.dist >= depth) continue;
     const f = fns.get(va);
-    // SecuROM's own code (Stext, .securom: the VM, its dispatcher 0x2A30000) is a leaf: its calls are not the game's.
-    if (f && f.block !== '.text') continue;
     const next = [];
     if (f) {
       for (const c of f.callees) next.push([c, 'call']);
@@ -508,7 +505,7 @@ export async function system({ image, roots, depth, maxNodes = 400, name, hits, 
     const showDecomp = Boolean(f) && n.dist <= decompMax;
     return {
       va: hex(n.va), dist: n.dist, via: n.via,
-      kind: f ? (f.block !== '.text' ? `SecuROM (${f.block}), not walked` : slot ? (slot.prologue > 0 ? 'slot behind prologue' : 'slot thunk') : 'function') : body(n.va).notInExport ? 'not in the export' : 'slot body',
+      kind: f ? (slot ? (slot.prologue > 0 ? 'slot behind prologue' : 'slot thunk') : f.block !== '.text' ? `function (${f.block})` : 'function') : body(n.va).notInExport ? 'not in the export' : 'slot body',
       names: a ? [...new Set(a.names.map((x) => x.name))] : f ? [f.name] : [],
       size: f?.size ?? null,
       callees: f ? f.callees.length : body(n.va)?.callees.length ?? 0,
