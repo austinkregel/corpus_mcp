@@ -167,13 +167,14 @@ server.registerTool('corpus_system', {
     name: z.string().optional().describe('packet name (the .md file); default the roots joined'),
     depth: z.number().int().min(0).optional().describe('callee depth; default the full closure (capped by max_nodes, stated)'),
     max_nodes: z.number().int().min(1).max(5000).default(400),
+    max_callers: z.number().int().min(0).max(100000).default(40).describe("how many of each root's callers are listed with their decomp lines; the packet states how many more there are"),
     scene: z.string().optional().describe("a rig scene (e.g. 'vehicles/heli_settle_probe') whose newest run's hits.tsv gives run counts"),
     hits: z.string().optional().describe('a hits.tsv path, in place of scene'),
   },
-}, async ({ image, roots, name, depth, max_nodes, scene, hits }) => {
+}, async ({ image, roots, name, depth, max_nodes, max_callers, scene, hits }) => {
   try {
     const { system } = await import('./system.js');
-    const p = await system({ image, roots, name, depth, maxNodes: max_nodes, scene, hits });
+    const p = await system({ image, roots, name, depth, maxNodes: max_nodes, maxCallers: max_callers, scene, hits });
     return json({ ...p, items: p.items.map(({ decomp, body, code, ...rest }) => ({ ...rest, decompLines: decomp ? decomp.split('\n').length : 0, bodyDump: body?.dump, codeDump: code?.dump })) });
   } catch (e) { return err(e); }
 });
