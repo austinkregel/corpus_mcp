@@ -53,11 +53,12 @@ try {
   else if (cmd === 'callgraph') out(await callgraph({ image: flag('--image'), ref: positional[0], direction: flag('--dir', 'both'), depth: Number(flag('--depth', 2)), maxNodes: Number(flag('--max', 150)) }));
   else if (cmd === 'translate') out(await translate({ image: positional[0], va: positional[1], to: flag('--to') }));
   else if (cmd === 'system') {
-    // system <image> <va>... [--name N] [--depth D] [--max N] [--scene S | --hits F]: writes handoff/parity/packets/<N>.md and <N>.order.tsv
+    // system <image> <va>... [--name N] [--depth D] [--max N] [--callers N] [--scene S | --hits F]: writes handoff/parity/packets/<N>.md and <N>.order.tsv
     const { system } = await import('./system.js');
     const p = await system({
       image: positional[0], roots: positional.slice(1), name: flag('--name'),
       depth: flag('--depth') === undefined ? undefined : Number(flag('--depth')), maxNodes: Number(flag('--max', 400)),
+      maxCallers: Number(flag('--callers', 40)),
       scene: flag('--scene'), hits: flag('--hits'),
     });
     out({ name: p.name, totals: p.totals, sources: p.sources, written: p.written, orderWritten: p.orderWritten });
