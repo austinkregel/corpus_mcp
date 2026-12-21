@@ -14,7 +14,8 @@
 //     constants a decomp names (DAT_… / _DAT_…): its PE section table is parsed here, in Node
 // The native body behind a slot is disassembled with `mercs2_probe dump-disasm` (MERCS2_PROBE).
 // A root's section lists its callers (the export's `callers`) and, per caller, the decomp lines
-// around each call to the root, so a reader sees the condition the root runs under.
+// around each call to the root, so a reader sees the condition the root runs under. Only the first
+// `maxCallers` callers are listed; a root that thousands of functions call says how many more there are.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -416,7 +417,8 @@ function newestHits(scene) {
 }
 
 /** The packet: load everything, walk, join. `disasm(dump, addr)` lists a native body (default: mercs2_probe). */
-export async function system({ image, roots, depth, maxNodes = 400, name, hits, scene, decompDepth, write = true, mentions = mentionPaths, disasm } = {}) {
+export async function system({ image, roots, depth, maxNodes = 400, maxCallers = 40, name, hits, scene, decompDepth, write = true, mentions = mentionPaths, disasm } = {}) {
+  if (!Number.isInteger(maxCallers) || maxCallers < 0) throw new Error(`system: maxCallers is ${maxCallers}, not a count of callers`);
   if (!image) throw new Error('`image` is required (an images.tsv image_id, e.g. pc-v10)');
   if (!roots?.length) throw new Error('`roots` needs at least one function address');
   const at = (...p) => path.join(REPO_ROOT, ...p);
@@ -520,7 +522,9 @@ export async function system({ image, roots, depth, maxNodes = 400, name, hits, 
       // The data constants the shown decomp names (u32, f32, section), read from the exe.
       constants: showDecomp ? constantsOf(f.decomp) : [],
       // A root's callers: null for a root the export has no function for (no callers are listed).
-      callers: f && n.dist === 0 ? f.callers.map((c) => callerOf(n.va, f, c)) : null,
+      // The first maxCallers in the export's order; callersTotal counts all of them.
+      callers: f && n.dist === 0 ? f.callers.slice(0, maxCallers).map((c) => callerOf(n.va, f, c)) : null,
+      callersTotal: f && n.dist === 0 ? f.callers.length : null,
       body: !f ? body(n.va) : null,
       code: f && n.dist === 0 ? rootCode(n.va) : null,
     };
@@ -584,11 +588,13 @@ export function renderMarkdown(p) {
     for (const s of i.port.sites) L.push(`  - ${s}`);
     if (i.twins.length) L.push(`- console twins: ${i.twins.join('; ')}`);
     if (i.callers) {
-      L.push(`- callers (${i.callers.length}), with the decomp lines that call this function in each:`);
+      const more = i.callersTotal - i.callers.length;
+      L.push(`- callers (${i.callersTotal}), with the decomp lines that call this function in each${more > 0 ? `; the first ${i.callers.length} are listed` : ''}:`);
       for (const c of i.callers) {
         L.push(`  - from ${c.function ? `${c.function}${c.name ? ` ${c.name}` : ''}` : 'no function'}, call site ${c.site}${c.note ? `: ${c.note}` : ''}`);
         for (const s of c.sites ?? []) L.push('', '```c', ...s.text, '```', '');
       }
+      if (more > 0) L.push(`  - ${more} more callers are not listed here: corpus_callgraph with direction callers lists them, and a larger caller limit (max_callers, --callers) prints them`);
     }
     if (i.docs.length) { L.push('- cited in:'); for (const d of i.docs) L.push(`  - ${d}`); }
     if (i.hits) L.push(`- capture: ${Object.entries(i.hits).map(([k, v]) => `${k} ${v}`).join(', ')}`);
