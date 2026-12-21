@@ -136,6 +136,73 @@ export function portStatus(rows) {
   return 'named-in-code';
 }
 
+/** Whether a test of the port names the function: a port-index row inside a `tests` module or a `tests/` file. */
+export function portTested(rows) {
+  return (rows ?? []).some((r) => /(^|::)tests::|\/tests\//.test(`${r.item ?? ''} ${r.site}`));
+}
+
+/** Port states that leave a function's work open. */
+const OPEN = new Set(['none', 'unported', 'stand-in', 'partial']);
+
+/** The closure in the order to port it: every function after the callees it has in the closure. A
+ *  depth-first walk over the walk's edges from the items in their order, a function listed when its
+ *  callees are; a call back into a function not yet listed is a cycle, named on the caller (`cycle`).
+ *  `openCallees` are the callees whose port state is none, unported, stand-in or partial (SecuROM's own
+ *  code, which the walk does not enter, is left out). */
+export function workOrder(items, edges) {
+  const by = new Map(items.map((i) => [i.va, i]));
+  const out = new Map();
+  for (const [from, to] of edges) {
+    const [a, b] = [hex(from), hex(to)];
+    if (a === b || !by.has(a) || !by.has(b)) continue;
+    const s = out.get(a) ?? out.set(a, new Set()).get(a);
+    s.add(b);
+  }
+  const state = new Map();
+  const cycles = new Map();
+  const listed = [];
+  for (const start of by.keys()) {
+    if (state.has(start)) continue;
+    state.set(start, 'open');
+    const stack = [[start, [...(out.get(start) ?? [])]]];
+    while (stack.length) {
+      const [va, rest] = stack.at(-1);
+      const next = rest.shift();
+      if (next === undefined) { state.set(va, 'listed'); listed.push(va); stack.pop(); continue; }
+      if (!state.has(next)) { state.set(next, 'open'); stack.push([next, [...(out.get(next) ?? [])]]); }
+      else if (state.get(next) === 'open') (cycles.get(va) ?? cycles.set(va, []).get(va)).push(next);
+    }
+  }
+  return listed.map((va, n) => {
+    const i = by.get(va);
+    const open = [...(out.get(va) ?? [])].filter((c) => OPEN.has(by.get(c).port.status) && !by.get(c).kind.startsWith('SecuROM'));
+    return {
+      order: n + 1, va, names: i.names, kind: i.kind, size: i.size, port: i.port.status, tested: i.port.tested,
+      openCallees: open, cycle: cycles.get(va) ?? [],
+      // undefined: no capture; null: the capture did not hook it.
+      runs: i.hits === undefined ? undefined : i.hits === null ? null : (i.hits.calls ?? JSON.stringify(i.hits)),
+    };
+  });
+}
+
+/** The work order as a table: `#` lines, a header, one row per function; `-` is no value. */
+export function renderOrder(p) {
+  const cell = (v) => (v === undefined || v === null || v === '' ? '-' : String(v));
+  const L = [
+    `# work-order name=${p.name} image=${p.image} roots=${p.roots.join(',')} depth=${p.depth} functions=${p.order.length}${p.totals.capped ? ` capped (${p.totals.dropped} callees left out)` : ''}`,
+    `# port-index ${p.sources.portIndex}`,
+    ['order', 'va', 'names', 'kind', 'size', 'port', 'tested', 'open_callees', 'cycle', 'runs'].join('\t'),
+  ];
+  for (const r of p.order) {
+    L.push([
+      r.order, r.va, cell(r.names.join(' / ')), r.kind, cell(r.size), r.port, r.tested ? 'yes' : 'no',
+      cell(r.openCallees.join(' ')), cell(r.cycle.join(' ')),
+      r.runs === undefined ? '-' : r.runs === null ? 'not hooked' : r.runs,
+    ].join('\t'));
+  }
+  return L.join('\n') + '\n';
+}
+
 /** slot_census.tsv: thunk va -> {slot, init, census, head, prologue (bytes of frame setup before the
  *  jump; 0 for a bare thunk), natives: [{addr, dumps: [label]}]}; dump label -> path.
  *  The fixed columns are thunk name slot init census head prologue; the dump columns follow. */
@@ -449,7 +516,7 @@ export async function system({ image, roots, depth, maxNodes = 400, name, hits, 
       unresolved: f ? f.unresolved + f.indirect.filter((s) => !rtti.has(s)).length : 0,
       twins: (a?.translations ?? []).filter((t) => !t.image.startsWith('pc-')).map((t) => `${t.image} ${t.va}${t.direct ? '' : ' (indirect)'}`),
       slot: slot ? { slot: hex(slot.slot), image_word: hex(slot.init), census: slot.census, head: slot.head, prologue: slot.prologue } : null,
-      port: { status: portStatus(rows), sites: rows.map((r) => `${r.kind} ${r.crate}/${r.site.replace(/^[^/]+\//, '')}${r.item ? ` ${r.item}` : ''}`) },
+      port: { status: portStatus(rows), tested: portTested(rows), sites: rows.map((r) => `${r.kind} ${r.crate}/${r.site.replace(/^[^/]+\//, '')}${r.item ? ` ${r.item}` : ''}`) },
       docs: docs ? [...docs].map(([p, s]) => `${s} ${p}`) : [],
       hits: hitRows ? (hitRows.get(n.va) ?? null) : undefined,
       decomp: showDecomp ? f.decomp : null,
@@ -475,13 +542,16 @@ export async function system({ image, roots, depth, maxNodes = 400, name, hits, 
   const packet = {
     name: name ?? roots.join('_'), image, roots: rootVas.map(hex), depth: depth ?? 'full', totals,
     sources: { export: path.relative(REPO_ROOT, exportFile), census: path.relative(REPO_ROOT, censusFile), portIndex: `${path.relative(REPO_ROOT, portFile)} (${port.header})`, hits: hitsFile ? path.relative(REPO_ROOT, hitsFile) : null, exe: exe ? path.relative(REPO_ROOT, exeFile) : null },
-    items,
+    items, order: workOrder(items, w.edges),
   };
   if (write) {
     const out = at(PACKETS_DIR, `${packet.name}.md`);
+    const order = at(PACKETS_DIR, `${packet.name}.order.tsv`);
     fs.mkdirSync(path.dirname(out), { recursive: true });
-    fs.writeFileSync(out, renderMarkdown(packet));
     packet.written = path.relative(REPO_ROOT, out);
+    packet.orderWritten = path.relative(REPO_ROOT, order);
+    fs.writeFileSync(order, renderOrder(packet));
+    fs.writeFileSync(out, renderMarkdown(packet));
   }
   return packet;
 }
@@ -500,6 +570,7 @@ export function renderMarkdown(p) {
   if (t.dropped) L.push(`The walk left out ${t.dropped} distinct callees past the node limit: those are not in this packet.`);
   L.push(`Calls the walk could not follow (register-relative virtual calls, \`?\`): ${t.unresolvedCalls}; the closure is the reachable part through direct calls, rtti slots and slot bodies only.`, '');
   L.push('Read this table first; each function has its own section below.', '');
+  if (p.orderWritten) L.push(`The same functions in the order to port them (callees first, with each one's open callees): \`${p.orderWritten}\`.`, '');
   L.push('## Functions', '');
   L.push('| va | dist | kind | names | size | port | unfollowed calls | twins | runs |', '|---|---|---|---|---|---|---|---|---|');
   for (const i of p.items) {
