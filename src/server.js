@@ -159,7 +159,8 @@ server.registerTool('corpus_system', {
     "constants its decomp names (u32 and f32 from the exe), each root's callers with the decomp lines that call it, console " +
     "twins, slot state, what the port implements (exemap port-index, file:line), the documents that cite it, and " +
     "its calls in a capture (a scene's newest hits.tsv). Totals give the system's coverage. Writes " +
-    'handoff/parity/packets/<name>.md.',
+    'handoff/parity/packets/<name>.md, and <name>.order.tsv: the same functions in the order to port them ' +
+    "(callees first), each with its port state, whether a test names it, and its callees still open (`order`).",
   inputSchema: {
     image: z.string().describe("images.tsv image_id, e.g. 'pc-v10'"),
     roots: z.array(z.string()).min(1).describe('root function addresses (FUN_…, 0x…)'),
